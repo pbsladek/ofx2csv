@@ -1,0 +1,26 @@
+[project]
+name = "ofx2csv"
+version = "0.1.0"
+description = "Convert OFX and QFX statements to CSV or JSON"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "ofxparse>=0.21",
+    "simplejson>=3.19.2",
+]
+
+[project.scripts]
+ofx2csv = "ofx2csv:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["ofx2csv"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
