@@ -1,8 +1,9 @@
 # ofx2csv
 
 Convert OFX and QFX bank, credit card, and investment statements to CSV or JSON.
-Each input file gets its own export, with all accounts combined and investment
-positions in a separate file.
+Each input file gets its own export, with posted transactions and trades from
+all accounts combined and investment positions in a separate file. Pending
+transactions are excluded.
 
 ## Run with uv
 
@@ -28,6 +29,19 @@ uv run ofx2csv -o json -i brokerage.qfx
 uv run ofx2csv --help
 ```
 
+## Reading statements
+
+The converter uses [ofxkit 0.1.0](https://pypi.org/project/ofxkit/0.1.0/) in
+compatible mode for legacy SGML and XML downloads. Files with a `.qfx`
+extension use the QFX reader. If an entry cannot be parsed, the converter
+reports the error and skips the whole file.
+
+Posted transactions require a numeric amount. A missing amount, `null`, or
+`-null` causes the converter to reject the statement, leave existing exports
+untouched, and continue with the next file. A reported zero is valid.
+The converter warns about repeated transaction IDs within an account and
+keeps all rows. The original statement is never edited.
+
 ## Output
 
 Exports are written beside each input. For `brokerage.qfx`, the output names are
@@ -41,9 +55,13 @@ Exports are written beside each input. For `brokerage.qfx`, the output names are
   Empty tables are skipped, leaving any previous CSV in place.
 - JSON contains an array of objects per file. Empty tables produce `[]`.
   Bank and credit card statements have no positions table in either format.
-- Dates use `MM/DD/YYYY`. Decimal values retain their precision in CSV and
-  are written as numbers in JSON. Securities use their names when available
-  and their original IDs otherwise.
+- Dates use `MM/DD/YYYY` and keep the calendar date in the statement's time
+  zone. Decimal values retain their precision in CSV and are written as
+  numbers in JSON. Missing optional investment values leave CSV cells blank
+  and are omitted from JSON. A CSV column appears only if at least one row
+  supplies a value.
+- Securities use their names when the identifier and its type match a named
+  security in the statement. Otherwise the export keeps the original ID.
 - A successful write replaces any previous file at that path. Each input
   reserves both output names. The converter checks names without regard to
   case, so rename one of `Checking.ofx` and `checking.qfx` before converting

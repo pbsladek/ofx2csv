@@ -5,7 +5,7 @@ description = "Convert OFX and QFX statements to CSV or JSON"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "ofxparse>=0.21",
+    "ofxkit==0.1.0",
     "simplejson>=3.19.2",
 ]
 

@@ -270,11 +270,155 @@ def test_multiple_paths_to_same_input_are_processed_once(tmp_path):
 
 def test_brokerage_cash_transactions_include_zero_amounts(tmp_path):
     cash = BANK.split("<BANKTRANLIST>")[1].split("</BANKTRANLIST>")[0]
-    cash = cash.replace("-12.30", "null")
+    cash = cash.replace("-12.30", "0.00")
     trades = TRADE + f"<INVBANKTRAN>{cash}</INVBANKTRAN>"
     statement(tmp_path / "fund.qfx", investment(trades=trades))
     run_cli(tmp_path)
     trade, deposit = csv_rows(tmp_path / "fund.csv")
     assert trade["type"] == "buystock"
-    assert deposit["amount"] == "0"
+    assert deposit["amount"] == "0.00"
     assert deposit["payee"] == "Corner Store"
+
+
+def test_qfx_preserves_local_date_and_legacy_bank_columns(tmp_path):
+    signon = """<SIGNONMSGSRSV1><SONRS><STATUS><CODE>0</CODE></STATUS>
+      <INTU.BID>00010</INTU.BID><INTU.USERID>example-user</INTU.USERID>
+    </SONRS></SIGNONMSGSRSV1>"""
+    bank = BANK.replace("20240302", "20240302233000[-5:EST]").replace(
+        "<FITID>T1</FITID>", "<FITID>0004</FITID><CHECKNUM>007</CHECKNUM>"
+    )
+    statement(tmp_path / "bank.QFX", signon + bank)
+    run_cli(tmp_path, "-o", "json")
+    (row,) = json_rows(tmp_path / "bank.json")
+    assert row == {
+        "account_id": "002",
+        "number": "002",
+        "account_type": "CHECKING",
+        "branch_id": "",
+        "routing_number": "0001",
+        "curdef": "USD",
+        "date": "03/02/2024",
+        "amount": Decimal("-12.30"),
+        "id": "0004",
+        "checknum": "007",
+        "mcc": "",
+        "memo": "",
+        "payee": "Corner Store",
+        "type": "debit",
+    }
+
+
+def test_brokerage_keeps_source_order_and_investment_columns(tmp_path):
+    cash = BANK.split("<BANKTRANLIST>")[1].split("</BANKTRANLIST>")[0]
+    trade = TRADE.replace("</INVTRAN>", "<DTSETTLE>20240305</DTSETTLE></INVTRAN>")
+    trade = trade.replace(
+        "</INVBUY>",
+        "<COMMISSION>0.00</COMMISSION><FEES>0.15</FEES><INV401KSOURCE>PRETAX</INV401KSOURCE></INVBUY>",
+    )
+    statement(
+        tmp_path / "fund.ofx",
+        investment(trades=f"<INVBANKTRAN>{cash}</INVBANKTRAN>{trade}"),
+    )
+    run_cli(tmp_path)
+    debit, purchase = csv_rows(tmp_path / "fund.csv")
+    assert [debit["id"], purchase["id"]] == ["T1", "T3"]
+    assert debit["brokerid"] == purchase["brokerid"] == "example"
+    assert purchase["commission"] == "0.00"
+    assert purchase["fees"] == "0.15"
+    assert purchase["settleDate"] == "03/05/2024"
+    assert purchase["inv401ksource"] == "PRETAX"
+
+
+def test_security_names_match_identifier_and_type(tmp_path):
+    def typed(xml, kind):
+        return xml.replace("</SECID>", f"<UNIQUEIDTYPE>{kind}</UNIQUEIDTYPE></SECID>")
+
+    securities = typed(SECURITIES, "CUSIP")
+    other = typed(SECURITIES, "ISIN").replace("Example Fund", "Other Fund")
+    securities = securities.replace("</SECLIST>", other.removeprefix("<SECLIST>"))
+    body = investment(typed(TRADE, "CUSIP"), typed(POSITION, "ISIN"), securities)
+    statement(tmp_path / "typed.qfx", body)
+    run_cli(tmp_path)
+    assert csv_rows(tmp_path / "typed.csv")[0]["security"] == "Example Fund"
+    assert csv_rows(tmp_path / "typed.positions.csv")[0]["security"] == "Other Fund"
+
+
+@pytest.mark.parametrize("amount", ["null", "-null"])
+def test_null_amount_rejects_statement_and_continues_batch(tmp_path, amount):
+    source = tmp_path / "bad.ofx"
+    statement(source, BANK.replace("-12.30", amount))
+    original = source.read_bytes()
+    previous = tmp_path / "bad.json"
+    previous.write_text("previous export")
+    bank = BANK.replace("-12.30", "0").replace(
+        "</STMTTRN>", "<MEMO>null</MEMO></STMTTRN>"
+    )
+    statement(tmp_path / "good.ofx", bank)
+    result = run_cli(tmp_path, "-o", "json", expected=1)
+    assert "bad.ofx" in result.stderr
+    assert "invalid transaction amount" in result.stderr.lower()
+    assert source.read_bytes() == original
+    assert previous.read_text() == "previous export"
+    (row,) = json_rows(tmp_path / "good.json")
+    assert row["amount"] == 0
+    assert row["memo"] == "null"
+
+
+def test_null_brokerage_cash_amount_blocks_both_exports(tmp_path):
+    cash = BANK.split("<BANKTRANLIST>")[1].split("</BANKTRANLIST>")[0]
+    cash = cash.replace("-12.30", "null")
+    trades = TRADE + f"<INVBANKTRAN>{cash}</INVBANKTRAN>"
+    statement(tmp_path / "fund.qfx", investment(trades=trades))
+    result = run_cli(tmp_path, expected=1)
+    assert "fund.qfx" in result.stderr
+    assert not list(tmp_path.glob("*.csv"))
+
+
+def test_missing_investment_values_are_distinct_from_zero(tmp_path):
+    zero_fee = TRADE.replace("T3", "T4").replace(
+        "</INVBUY>", "<FEES>0.00</FEES></INVBUY>"
+    )
+    unpriced_position = POSITION.replace("<UNITPRICE>12.30</UNITPRICE>", "")
+    statement(
+        tmp_path / "fund.qfx",
+        investment(TRADE + zero_fee, unpriced_position + POSITION),
+    )
+    run_cli(tmp_path)
+    first, second = csv_rows(tmp_path / "fund.csv")
+    assert first["fees"] == ""
+    assert second["fees"] == "0.00"
+    assert csv_rows(tmp_path / "fund.positions.csv")[0]["unit_price"] == ""
+    run_cli(tmp_path, "-o", "json")
+    first, second = json_rows(tmp_path / "fund.json")
+    assert "fees" not in first
+    assert second["fees"] == 0
+    assert "unit_price" not in json_rows(tmp_path / "fund.positions.json")[0]
+
+
+def test_invalid_transaction_amount_is_not_logged(tmp_path):
+    statement(tmp_path / "bad.ofx", BANK + CARD.replace("1.25", "bad-amount"))
+    result = run_cli(tmp_path, expected=1)
+    assert "bad-amount" not in result.stderr
+    assert not (tmp_path / "bad.csv").exists()
+
+
+def test_duplicate_ids_are_reported_only_within_the_same_account(tmp_path):
+    statement(tmp_path / "shared.ofx", BANK + CARD.replace("T2", "T1"))
+    statement(tmp_path / "duplicate.ofx", BANK + BANK)
+    result = run_cli(tmp_path)
+    assert "duplicate.ofx" in result.stderr
+    assert "shared.ofx" not in result.stderr
+    assert len(csv_rows(tmp_path / "duplicate.csv")) == 2
+    assert len(csv_rows(tmp_path / "shared.csv")) == 2
+
+
+def test_pending_transactions_remain_separate_from_posted_rows(tmp_path):
+    pending = """<BANKTRANLISTP><DTASOF>20240304</DTASOF><STMTTRNP>
+      <TRNTYPE>DEBIT</TRNTYPE><DTTRAN>20240303</DTTRAN>
+      <TRNAMT>-4.99</TRNAMT><NAME>Pending purchase</NAME>
+    </STMTTRNP></BANKTRANLISTP>"""
+    statement(tmp_path / "bank.ofx", BANK.replace("</STMTRS>", pending + "</STMTRS>"))
+    run_cli(tmp_path, "-o", "json")
+    (posted,) = json_rows(tmp_path / "bank.json")
+    assert posted["id"] == "T1"
+    assert posted["amount"] == Decimal("-12.30")
