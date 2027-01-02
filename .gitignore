@@ -124,3 +124,12 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# Local statements and exports
+*.[oOqQ][fF][xX]
+*.[cC][sS][vV]
+*.[jJ][sS][oO][nN]
+!/tests/fixtures/bank.ofx
+!/tests/fixtures/brokerage.qfx
+
+.ruff_cache/

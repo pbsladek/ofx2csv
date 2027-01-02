@@ -1,26 +1,69 @@
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
+
 [project]
 name = "ofx2csv"
 version = "0.1.0"
 description = "Convert OFX and QFX statements to CSV or JSON"
+authors = [{ name = "Paul Sladek" }]
 readme = "README.md"
 requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["ofx", "qfx", "csv", "json", "banking", "transactions"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Office/Business :: Financial",
+    "Topic :: Utilities",
+]
 dependencies = [
     "ofxkit==0.1.0",
     "simplejson>=3.19.2",
 ]
 
+[project.urls]
+Repository = "https://github.com/pbsladek/ofx2csv"
+Documentation = "https://github.com/pbsladek/ofx2csv#readme"
+Issues = "https://github.com/pbsladek/ofx2csv/issues"
+Changelog = "https://github.com/pbsladek/ofx2csv/blob/main/CHANGELOG.md"
+
 [project.scripts]
-ofx2csv = "ofx2csv:main"
-
-[build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
-
-[tool.setuptools]
-py-modules = ["ofx2csv"]
+ofx2csv = "ofx2csv.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "coverage>=7.13",
+    "mypy>=1.19",
+    "pytest>=8",
+    "ruff>=0.14",
+    "types-simplejson>=3.19",
+]
+
+[tool.uv.build-backend]
+source-include = ["CHANGELOG.md", "SECURITY.md"]
+source-exclude = ["tests/", "*.[oOqQ][fF][xX]", "*.[cC][sS][vV]", "*.[jJ][sS][oO][nN]"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff.lint]
+extend-select = ["B", "I", "SIM", "UP"]
+
+[tool.mypy]
+strict = true
+files = ["src/ofx2csv", "tests", "scripts"]
+
+[tool.coverage.run]
+branch = true
+source = ["ofx2csv"]
+patch = ["subprocess"]
+
+[tool.coverage.report]
+precision = 2
+show_missing = true
+fail_under = 95
